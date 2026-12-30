@@ -7,6 +7,7 @@
 [![npm](https://img.shields.io/badge/npm-%40uniqueoss%2Fneedkit-111111)](https://www.npmjs.com/package/@uniqueoss/needkit)
 [![PyPI](https://img.shields.io/badge/PyPI-needkit-111111)](https://pypi.org/project/needkit/)
 [![License Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-111111)](https://github.com/uniqueopensource/need/blob/main/LICENSE)
+[![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](https://github.com/uniqueopensource/need#run-with-docker)
 
 [Website](https://uniqueoss.com/need) · [Try it in your browser](https://uniqueoss.com/need#try) · [Get started](https://uniqueoss.com/need/docs) · [Jobs and services](https://uniqueoss.com/need#jobs) · [Install](https://uniqueoss.com/need#start)
 
@@ -109,6 +110,22 @@ Look before you send. `plan` shows the exact request, with keys hidden:
 ```sh
 npx @uniqueoss/needkit plan payment.link amount=50000 currency=INR description="Order 12"
 ```
+
+## Run with Docker
+
+Watch a failover on your own computer, without Node.js or an account:
+
+```sh
+docker run --rm $(docker build -q https://github.com/uniqueopensource/need.git)
+```
+
+The first run builds the image from this repository, so it takes a little longer. To work on a real project, run it from that folder:
+
+```sh
+docker run --rm -v "${PWD}:/work" $(docker build -q https://github.com/uniqueopensource/need.git) init message.send
+```
+
+The command is the same in Bash, zsh and PowerShell.
 
 ## For AI agents
 
