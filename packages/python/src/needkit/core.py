@@ -25,6 +25,8 @@ CONFIG_KEYS = {"$schema", "use", "defaults", "providers", "aliases", "policy", "
 TRANSIENT = {"timeout", "network", "provider_error", "rate_limited"}
 HINT = {"auth_failed": "check the key and its permissions", "rate_limited": "the provider's rate limit was reached"}
 _url_text = re.compile(r"[\x00-\x20\x7f\\]")
+# Stands in for a secret in a plan. Its letters stay the same in a URL, a form and JSON, so it is always found again.
+STAND_IN = "secret-hidden-by-need"
 
 
 @dataclass
@@ -159,10 +161,15 @@ class Need:
     def plan(self, name: str, input: dict[str, Any] | None = None, /, **options: Any) -> list[dict[str, Any]]:
         """Show the exact request each provider would get, with secrets hidden. Sends nothing."""
         definition, value, candidates, _ = self._prepare(name, input, options)
+        key = options.get("idempotency_key") or "<new key per call>"
         out: list[dict[str, Any]] = []
         for pid in candidates:
             try:
-                _, _, request, hidden = self._build(name, definition, pid, value, options.get("idempotency_key") or "<new key per call>", dry=True)
+                known = self._credentials(name, pid)
+                self._build(name, definition, pid, value, key, known, dry=True)  # finds every problem a real call would have
+                # The plan itself is built from stand-ins, so no real secret can be in it, whatever its letters are.
+                shown = _stand_ins(self.registry["providers"][pid], name, list(known))
+                _, _, request, hidden = self._build(name, definition, pid, value, key, shown, dry=True)
                 out.append({"provider": pid, "ready": True, "request": json.loads(_redact(json.dumps(request, ensure_ascii=False), hidden))})
             except NeedError as e:
                 out.append({"provider": pid, "ready": False, "problem": e.message, "code": e.code})
@@ -224,23 +231,25 @@ class Need:
             why = "set the key for one of: " + "; ".join(p["provider"] + (f" ({', '.join(p['missing'])})" if p["missing"] else "") for p in every)
         raise NeedError("not_configured", f'no provider is chosen for "{name}": {why}', need=name)
 
-    def _build(self, name: str, definition: dict[str, Any], pid: str, value: dict[str, Any], key: str | None, dry: bool = False) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], list[str]]:
+    def _credentials(self, name: str, pid: str) -> dict[str, str]:
+        known: dict[str, str] = {}
+        missing = []
+        for s, d in self.registry["providers"][pid].get("secrets", {}).items():
+            v = self.secret(s)
+            if v:
+                known[s] = str(v).strip()
+            elif not d.get("optional"):
+                missing.append(s)
+        if missing:
+            raise NeedError("missing_secret", f"{pid} needs {' and '.join(missing)}", need=name, provider=pid)
+        return known
+
+    def _build(self, name: str, definition: dict[str, Any], pid: str, value: dict[str, Any], key: str | None, known: dict[str, str], dry: bool = False) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], list[str]]:
         p = self.registry["providers"][pid]
         how = p["implements"][name]
 
         def fail(code: str, message: str) -> NeedError:
             return NeedError(code, message, need=name, provider=pid)
-
-        secrets: dict[str, str] = {}
-        missing = []
-        for s, d in p.get("secrets", {}).items():
-            v = self.secret(s)
-            if v:
-                secrets[s] = str(v).strip()
-            elif not d.get("optional"):
-                missing.append(s)
-        if missing:
-            raise fail("missing_secret", f"{pid} needs {' and '.join(missing)}")
 
         settings: dict[str, Any] = {}
         given = self.config.get("providers", {}).get(pid, {}).get("settings", {})
@@ -279,8 +288,8 @@ class Need:
             if f not in values:
                 raise fail("unsupported_input", f'{pid} also needs "{f}"')
 
-        ctx = {"input": values, "settings": settings, "secret": secrets}
-        hidden = sorted({t for s in secrets.values() if len(s) >= 4 for t in (s, quote(s, safe="!'()*"))}, key=len, reverse=True)
+        ctx = {"input": values, "settings": settings, "secret": known}
+        hidden = sorted({t for s in known.values() if len(s) >= 4 for t in (s, quote(s, safe="!'()*"))}, key=len, reverse=True)
         try:
             request = self._request(p, how, ctx, key)
         except TemplateError as e:
@@ -337,7 +346,7 @@ class Need:
         headers = {"accept": "application/json", "user-agent": "need/1.0 (+https://github.com/uniqueopensource/need)"}
         headers.update({k.lower(): to_text(v) for k, v in render(r.get("headers", {}), ctx).items()})
         if "basic" in r:
-            pair = f"{render(r['basic']['user'], ctx)}:{render(r['basic']['password'], ctx)}"
+            pair = ":".join(str(render(r["basic"][part], ctx)) for part in ("user", "password"))
             headers["authorization"] = "Basic " + base64.b64encode(pair.encode()).decode()
         body = None
         if "json" in r:
@@ -360,7 +369,7 @@ class Need:
     def _try_provider(self, name: str, definition: dict[str, Any], pid: str, value: dict[str, Any], policy: dict[str, Any], key: str | None, attempts: list[dict[str, Any]]) -> dict[str, Any]:
         effect = definition["effect"]
         try:
-            built = self._build(name, definition, pid, value, key)
+            built = self._build(name, definition, pid, value, key, self._credentials(name, pid))
         except NeedError as e:
             self._record(attempts, name, {"provider": pid, "code": e.code, "durationMs": 0})
             raise
@@ -467,6 +476,13 @@ class Need:
             h[0] += 1
             if h[0] >= policy["breakerFailures"]:
                 h[1] = self._now() + policy["breakerMs"] / 1000
+
+
+def _stand_ins(provider: dict[str, Any], name: str, wanted: list[str]) -> dict[str, str]:
+    """A harmless value for each secret. One that is a whole web address becomes an address at the provider's own host."""
+    whole = re.match(r"\{\{\s*secret\.(\w+)", provider["implements"][name]["request"].get("url", ""))
+    host = next(iter(provider.get("hosts", [])), "")
+    return {k: f"https://{host}/{STAND_IN}" if whole and whole[1] == k else STAND_IN for k in wanted}
 
 
 def _redact(text: str, hidden: list[str]) -> str:

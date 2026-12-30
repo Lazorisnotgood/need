@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import quote
 
 import pytest
 
@@ -115,6 +116,23 @@ def test_huge_reply(serve):
 def test_secret_cannot_change_host(url):
     n = create_need({"use": {"message.send": "discord"}}, secret=lambda s: url, transports={"http": lambda **k: pytest.fail("sent")})
     fails(lambda: n("message.send", {"text": "hi"}), "unsupported_input", "not_done")
+
+
+def test_plan_looks_the_same_whatever_the_key_is():
+    registry = create_need({}).registry
+    for pid, p in registry["providers"].items():
+        for name, how in p["implements"].items():
+            t, plans = how["tests"][0], set()
+            for key in ("plain-key-1", "k9", 'pa"ss\\word', "a b+c/d=e!'()*~", "ключ"):
+                def secret(s, key=key, p=p):
+                    return f"https://{p['hosts'][0]}/{quote(key, safe='')}/" if s.endswith("WEBHOOK_URL") else key
+
+                r = create_need({"providers": {pid: {"settings": t.get("settings", {})}}}, secret=secret).plan(name, t["input"], provider=pid)[0]
+                if r["ready"]:
+                    plans.add(json.dumps(r, ensure_ascii=False))
+                else:
+                    assert key not in r["problem"]
+            assert len(plans) == 1, f"{pid} {name}: {plans}"
 
 
 @pytest.mark.parametrize("project", ["../../user", "a/..", "a//b", "./x"])

@@ -65,6 +65,13 @@ function basicSecrets(secrets) {
   }
   return [...all].sort((a, b) => b.length - a.length);
 }
+// Stands in for a secret in a plan. Its letters stay the same in a URL, a form and JSON, so it is always found again.
+const STAND_IN = "secret-hidden-by-need";
+/** A harmless value for each secret. One that is a whole web address becomes an address at the provider's own host. */
+function standIns(p, need, wanted) {
+  const whole = /^\{\{\s*secret\.(\w+)/.exec(p.implements[need].request.url ?? "")?.[1];
+  return Object.fromEntries(wanted.map((k) => [k, k === whole ? `https://${p.hosts?.[0] ?? ""}/${STAND_IN}` : STAND_IN]));
+}
 const redact = (text, hidden) => hidden.reduce((t, s) => t.split(s).join("[secret]"), text);
 
 function parseBody(text) {
@@ -128,10 +135,14 @@ export class Need {
   /** Show the exact request each provider would get, with secrets hidden. Sends nothing. */
   async plan(name, input = {}, options = {}) {
     const { def, value, candidates } = await this.#prepare(name, input, options);
+    const key = options.idempotencyKey ?? "<new key per call>";
     const out = [];
     for (const id of candidates) {
       try {
-        const { request, hidden } = await this.#build(def, id, value, options.idempotencyKey ?? "<new key per call>", true);
+        const known = await this.#credentials(def, id);
+        this.#build(def, id, value, key, known, true); // finds every problem a real call would have
+        // The plan itself is built from stand-ins, so no real secret can be in it, whatever its letters are.
+        const { request, hidden } = this.#build(def, id, value, key, standIns(this.registry.providers[id], def.id, Object.keys(known)), true);
         out.push({ provider: id, ready: true, request: JSON.parse(redact(JSON.stringify(request), hidden)) });
       } catch (err) {
         if (!(err instanceof NeedError)) throw err;
@@ -195,18 +206,22 @@ export class Need {
     throw new NeedError("not_configured", `no provider is chosen for "${def.id}": ${why}`, { need: def.id });
   }
 
-  async #build(def, id, input, key, dry = false) {
+  async #credentials(def, id) {
+    const known = {};
+    const missing = [];
+    for (const [name, d] of Object.entries(this.registry.providers[id].secrets ?? {})) {
+      const v = await this.secret(name);
+      if (v) known[name] = String(v).trim();
+      else if (!d.optional) missing.push(name);
+    }
+    if (missing.length) throw new NeedError("missing_secret", `${id} needs ${missing.join(" and ")}`, { need: def.id, provider: id });
+    return known;
+  }
+
+  #build(def, id, input, key, known, dry = false) {
     const p = this.registry.providers[id];
     const how = p.implements[def.id];
     const details = { need: def.id, provider: id };
-    const secrets = {};
-    const missing = [];
-    for (const [name, d] of Object.entries(p.secrets ?? {})) {
-      const v = await this.secret(name);
-      if (v) secrets[name] = String(v).trim();
-      else if (!d.optional) missing.push(name);
-    }
-    if (missing.length) throw new NeedError("missing_secret", `${id} needs ${missing.join(" and ")}`, details);
 
     const settings = {};
     const given = this.config.providers?.[id]?.settings ?? {};
@@ -238,8 +253,8 @@ export class Need {
       if (!has(values, field)) throw new NeedError("unsupported_input", `${id} also needs "${field}"`, details);
     }
 
-    const ctx = { input: values, settings, secret: secrets };
-    const hidden = basicSecrets(secrets);
+    const ctx = { input: values, settings, secret: known };
+    const hidden = basicSecrets(known);
     try {
       const request = this.#request(p, how, ctx, key);
       const basic = /^Basic (.+)$/.exec(request.headers?.authorization ?? "");
@@ -299,7 +314,7 @@ export class Need {
   async #tryProvider(def, id, input, { policy, key, attempts }) {
     const details = { need: def.id, provider: id };
     let built;
-    try { built = await this.#build(def, id, input, key); } catch (err) {
+    try { built = this.#build(def, id, input, key, await this.#credentials(def, id)); } catch (err) {
       if (err instanceof NeedError) this.#record(attempts, { need: def.id, provider: id, code: err.code, durationMs: 0 });
       throw err;
     }

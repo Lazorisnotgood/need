@@ -91,6 +91,17 @@ test("safety: plan hides keys, also in basic auth", async () => {
   const text = JSON.stringify(await n.plan("sms.send", { to: "+1", from: "+2", text: "x" }));
   for (const s of ["AC12345", "tok-secret", btoa("AC12345:tok-secret")]) assert.ok(!text.includes(s));
 });
+test("safety: a plan looks the same whatever the key is", async () => {
+  for (const [id, p] of Object.entries(registry.providers)) for (const [need, how] of Object.entries(p.implements)) {
+    const { input, settings = {} } = how.tests[0], plans = new Set();
+    for (const key of ["plain-key-1", "k9", 'pa"ss\\word', "a b+c/d=e!'()*~", "ключ"]) {
+      const secret = (s) => (s.endsWith("WEBHOOK_URL") ? `https://${p.hosts[0]}/${encodeURIComponent(key)}/` : key);
+      const [r] = await new Need({ registry, config: { providers: { [id]: { settings } } }, secret }).plan(need, input, { provider: id });
+      if (r.ready) plans.add(JSON.stringify(r)); else assert.ok(!r.problem.includes(key), `${id}: ${r.problem}`);
+    }
+    assert.equal(plans.size, 1, `${id} ${need}: ${[...plans].join("\n")}`);
+  }
+});
 test("safety: events carry no input and no key", async () => {
   const events = [];
   const n = new Need({ registry, config: { use: { "message.send": "slack" } }, secret: () => "xoxb-1234", onEvent: (e) => { events.push(e); throw new Error("bad listener"); }, transports: { http: async () => ({ status: 200, text: '{"ok":true}' }) } });
