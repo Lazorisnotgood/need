@@ -7,7 +7,7 @@
 [![npm](https://img.shields.io/badge/npm-%40uniqueoss%2Fneedkit-111111)](https://www.npmjs.com/package/@uniqueoss/needkit)
 [![PyPI](https://img.shields.io/badge/PyPI-needkit-111111)](https://pypi.org/project/needkit/)
 [![License Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-111111)](LICENSE)
-[![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](https://github.com/uniqueopensource/need#run-with-docker)
+[![Docker pulls](https://img.shields.io/docker/pulls/uniqueoss/need?logo=docker&logoColor=white&label=docker%20pulls&color=2496ED)](https://hub.docker.com/r/uniqueoss/need)
 
 [Website](https://uniqueoss.com/need) · [Try it in your browser](https://uniqueoss.com/need#try) · [Get started](https://uniqueoss.com/need/docs) · [Jobs and services](https://uniqueoss.com/need#jobs) · [Install](https://uniqueoss.com/need#start)
 
@@ -116,13 +116,13 @@ npx @uniqueoss/needkit plan payment.link amount=50000 currency=INR description="
 Watch a failover on your own computer, without Node.js or an account:
 
 ```sh
-docker run --rm $(docker build -q https://github.com/uniqueopensource/need.git)
+docker run --rm uniqueoss/need
 ```
 
-The first run builds the image from this repository, so it takes a little longer. To work on a real project, run it from that folder:
+To work on a real project, run it from that folder:
 
 ```sh
-docker run --rm -v "${PWD}:/work" $(docker build -q https://github.com/uniqueopensource/need.git) init message.send
+docker run --rm -v "${PWD}:/work" uniqueoss/need init message.send
 ```
 
 The command is the same in Bash, zsh and PowerShell.
